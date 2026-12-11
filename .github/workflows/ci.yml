@@ -94,7 +94,6 @@ jobs:
         with:
           persist-credentials: false
           repository: vlang-science/vsl
-          ref: v0.2.0-beta.6
           path: vsl
 
       - name: Checkout VTL
@@ -102,7 +101,6 @@ jobs:
         with:
           persist-credentials: false
           repository: vlang-science/vtl
-          ref: v0.2.0-beta.6
           path: vtl
 
       - name: Setup V
