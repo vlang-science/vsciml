@@ -1,0 +1,99 @@
+name: VSciML Continuous Integration
+
+permissions:
+  contents: read
+
+env:
+  VJOBS: "1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  test-linux:
+    name: Test Linux (${{ matrix.os }} ${{ matrix.mode }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            mode: default
+            flags: ""
+          - os: ubuntu-24.04
+            mode: prod
+            flags: "--prod"
+    steps:
+      - name: Checkout VSciML
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: vsciml
+
+      - name: Checkout VSL
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          repository: vlang-science/vsl
+          ref: v0.2.0-beta.6
+          path: vsl
+
+      - name: Checkout VTL
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          repository: vlang-science/vtl
+          ref: v0.2.0-beta.6
+          path: vtl
+
+      - name: Setup V
+        uses: vlang/setup-v@39e85ebb450a46c4411a8c23f3fd241e354bdc62
+        with:
+          version: 60dc7622e6bc12996707172281b0e2dc8ee8445a
+
+      - name: Install V modules into ~/.vmodules
+        run: |
+          mkdir -p ~/.vmodules
+          mv ./vsl ~/.vmodules/vsl
+          mv ./vtl ~/.vmodules/vtl
+          mv ./vsciml ~/.vmodules/vsciml
+
+      - name: Run sequential package tests and examples
+        run: |
+          cd ~/.vmodules
+          "$HOME/.vmodules/vsciml/bin/test" ${{ matrix.flags }}
+
+      - name: Run benchmark smoke in prod mode
+        if: matrix.mode == 'prod'
+        run: |
+          cd ~/.vmodules
+          VJOBS=1 v -no-parallel -prod -cc gcc -cflags -fno-lto -o /tmp/vsciml_bench vsciml/benchmarks/vsciml_bench.v
+          /tmp/vsciml_bench --smoke
+          rm -f /tmp/vsciml_bench
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs: [test-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify test-linux succeeded
+        env:
+          TESTS_RESULT: ${{ needs.test-linux.result }}
+        run: |
+          if [ "$TESTS_RESULT" != "success" ]; then
+            echo "Required test-linux job did not succeed: $TESTS_RESULT"
+            exit 1
+          fi
