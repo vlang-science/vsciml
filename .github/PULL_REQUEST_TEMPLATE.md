@@ -11,8 +11,9 @@ Closes #
 
 ## Architecture & Module Placement
 - [ ] Changes fit into canonical modules documented in `AGENTS.md` and `docs/ARCHITECTURE.md`.
-- [ ] Numerical solvers reuse `vsl` (`vsl.ode`, `vsl.la`, `vsl.fft`, `vsl.dist`, `vsl.stats`) and `vtl` (`vtl`, `vtl.autograd`, `vtl.nn`) without duplicating compute engines.
-- [ ] Input shapes, collocation/grid sizes, and tolerances are validated cleanly with V errors (`!`).
+- [ ] Numerical solvers reuse `vsl` (`ode`, `la`, `fft`, `dist`, `stats`) and `vtl`
+  (`Tensor`, `autograd`, `nn`) without duplicating compute engines.
+- [ ] Input shapes, collocation/grid sizes, and tolerances are validated with V errors (`!`).
 
 ## Verification Checklist
 - [ ] `v fmt -verify` passes on changed `.v` files

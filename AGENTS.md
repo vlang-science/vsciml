@@ -32,8 +32,9 @@ library** in the Vlang Science stack.
 | `uq/` | Deep ensembles, Gauss-Newton Laplace posterior, $1\sigma$/$2\sigma$ calibration | `vsl.la`, `vsl.stats`, `vsl.dist`, `vtl` |
 | `examples/` | Standalone runnable `main.v` scientific ML programs | Compiled & executed by `bin/test` |
 | `benchmarks/` | Reproducible `-prod` single-core benchmarks vs `vsl.ode` & Python/NumPy | Warm-up outside timing loops |
-| `bin/`, `tools/`, `.github/` | Sequential runner (`bin/test`), `audit_public_docs.py`, Danger.js, CI workflows | |
-| `docs/` | Architecture specification and numerical verification contracts | |
+| `assets/` | Transparent SVG & PNG brand logos (`vsciml-logo.{svg,png}`) | QA-verified on light & dark themes |
+| `bin/`, `tools/`, `.github/` | Sequential runner (`bin/test`), `audit_public_docs.py`, Danger.js, CI/MegaLinter workflows | |
+| `docs/` | Architecture specification, ADRs (`docs/adr/`), and verification contracts | |
 
 Do **not** introduce new top-level directories or `*/v.mod` submodules without updating this map,
 `docs/ARCHITECTURE.md`, and `knownTopLevelDirs` in `.github/danger/danger-core.mjs`.

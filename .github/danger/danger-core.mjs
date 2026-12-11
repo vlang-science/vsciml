@@ -2,6 +2,7 @@ export const VSCIML_DANGER_CONFIG = {
 	repoName: 'vlang-science/vsciml',
 	knownTopLevelDirs: [
 		'.github',
+		'assets',
 		'benchmarks',
 		'bin',
 		'docs',

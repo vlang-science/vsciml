@@ -20,7 +20,55 @@ on:
       - main
 
 jobs:
+  changes:
+    name: Detect relevant changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_code: ${{ steps.filter.outputs.run_code }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "run_code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="$PR_BASE_SHA"
+            head="$PR_HEAD_SHA"
+          else
+            base="$PUSH_BEFORE_SHA"
+            head="HEAD"
+          fi
+          if [[ -z "$base" || "$base" =~ ^0{40}$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "run_code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mapfile -t changed < <(git diff --name-only "$base" "$head")
+          run_code=false
+          for f in "${changed[@]}"; do
+            case "$f" in
+              *.md|docs/*|assets/*|CITATION.cff|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE.md) ;;
+              *) run_code=true; break ;;
+            esac
+          done
+          echo "run_code=$run_code" >> "$GITHUB_OUTPUT"
+
   test-linux:
+    needs: changes
+    if: needs.changes.outputs.run_code == 'true'
     name: Test Linux (${{ matrix.os }} ${{ matrix.mode }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -46,7 +94,6 @@ jobs:
         with:
           persist-credentials: false
           repository: vlang-science/vsl
-          ref: v0.2.0-beta.6
           path: vsl
 
       - name: Checkout VTL
@@ -54,7 +101,6 @@ jobs:
         with:
           persist-credentials: false
           repository: vlang-science/vtl
-          ref: v0.2.0-beta.6
           path: vtl
 
       - name: Setup V
@@ -85,15 +131,18 @@ jobs:
   ci-gate:
     name: CI Gate
     if: always()
-    needs: [test-linux]
+    needs: [changes, test-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify test-linux succeeded
+      - name: Verify CI Gate status
         env:
-          TESTS_RESULT: ${{ needs.test-linux.result }}
+          CHANGES_RES: ${{ needs.changes.result }}
+          TESTS_RES: ${{ needs.test-linux.result }}
         run: |
-          if [ "$TESTS_RESULT" != "success" ]; then
-            echo "Required test-linux job did not succeed: $TESTS_RESULT"
-            exit 1
-          fi
+          for r in "$CHANGES_RES" "$TESTS_RES"; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "Upstream job failed or was cancelled: $r"; exit 1 ;;
+            esac
+          done
