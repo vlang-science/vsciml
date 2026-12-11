@@ -21,6 +21,6 @@ This document defines the ownership, triage/review SLA, release cadence, and CI 
 ## Release Cadence
 
 - **Versioning:** Independent Semantic Versioning (`v0.1.0`, ...).
-- **Dependencies:** `vsciml` pins `vsl@v0.2.0-beta.6` and `vtl@v0.2.0-beta.6` in `v.mod`.
+- **Dependencies:** `vsciml` pins `vsl@v0.2.0-beta.7` and `vtl@v0.2.0-beta.7` in `v.mod`.
 - **CI Runners:** Standard GitHub-hosted `ubuntu-24.04` / `ubuntu-latest` runners running
   sequential single-package `bin/test` in `default` and `--prod` modes.

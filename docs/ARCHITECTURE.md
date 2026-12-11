@@ -3,7 +3,7 @@
 `vsciml` sits directly above `vsl` and `vtl` in the Vlang Science dependency DAG:
 
 ```text
-vsl (v0.2.0-beta.6) ──▶ vtl (v0.2.0-beta.6) ──▶ vsciml (v0.1.0)
+vsl (v0.2.0-beta.7) ──▶ vtl (v0.2.0-beta.7) ──▶ vsciml (v0.1.0)
 ```
 
 ## Core Design Principles
