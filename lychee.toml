@@ -1,0 +1,14 @@
+# Link checking for public documentation. Portal route /vsciml/ is deployed by M10-PORTAL;
+# GitHub Projects pages require authenticated browser sessions.
+exclude = [
+  '^https://vlang-science\.github\.io/vsciml(?:/.*)?$',
+  '^https://github\.com/orgs/vlang-science/projects/.*$',
+]
+
+timeout = 30
+max_retries = 5
+retry_wait_time = 10
+
+[hosts."github.com"]
+concurrency = 1
+request_interval = "1s"
