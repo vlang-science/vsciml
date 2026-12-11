@@ -45,7 +45,7 @@ without duplicating linear algebra, FFT, ODE, or autograd compute engines.
 v install https://github.com/vlang-science/vsciml
 ```
 
-Or clone `vsl` (`v0.2.0-beta.6`), `vtl` (`v0.2.0-beta.6`), and `vsciml` into `~/.vmodules/`.
+Or clone `vsl` (`v0.2.0-beta.7`), `vtl` (`v0.2.0-beta.7`), and `vsciml` into `~/.vmodules/`.
 
 ## Packages
 
