@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "VSciML: V Scientific Machine Learning"
+message: "If you use VSciML in scientific research or software, please cite it using the metadata from this file."
+type: software
+authors:
+  - name: "Ulises Jeremias Cornejo Fandos"
+    alias: "ulises-jeremias"
+  - name: "Vlang Science Contributors"
+repository-code: "https://github.com/vlang-science/vsciml"
+url: "https://vlang-science.github.io/vsciml/"
+license: MIT
+version: "0.1.0"
+date-released: "2026-12-11"
+keywords:
+  - vlang
+  - scientific-machine-learning
+  - physics-informed-neural-networks
+  - neural-ode
+  - fourier-neural-operator
+  - sindy
+  - uncertainty-quantification
+  - vlang-science

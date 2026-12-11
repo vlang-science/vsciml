@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="vsciml-title vsciml-desc">
+  <title id="vsciml-title">VSciML — V Scientific Machine Learning</title>
+  <desc id="vsciml-desc">Official V emblem framed by open harmonic phase-space arcs and a smooth Physics-Informed Neural Network wave curve with collocation nodes in rose, violet, and cyan on a transparent background.</desc>
+  <defs>
+    <linearGradient id="vsciml-v-left" x1="15%" y1="5%" x2="75%" y2="95%">
+      <stop offset="0%" stop-color="#6998D4"/>
+      <stop offset="100%" stop-color="#4A79B8"/>
+    </linearGradient>
+    <linearGradient id="vsciml-v-right" x1="85%" y1="5%" x2="25%" y2="95%">
+      <stop offset="0%" stop-color="#516E94"/>
+      <stop offset="100%" stop-color="#3B5373"/>
+    </linearGradient>
+    <linearGradient id="vsciml-rose" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F472B6"/>
+      <stop offset="100%" stop-color="#DB2777"/>
+    </linearGradient>
+    <linearGradient id="vsciml-violet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="vsciml-cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="vsciml-wave" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#F472B6"/>
+      <stop offset="50%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+
+    <!-- Knockout on V where front PINN wave & collocation nodes weave across -->
+    <mask id="vsciml-v-knockout" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="white"/>
+      <path d="M 58 276 C 122 178, 192 178, 256 276 C 320 374, 390 374, 454 276" fill="none" stroke="black" stroke-width="29" stroke-linecap="round"/>
+      <circle cx="157" cy="202" r="17" fill="black"/>
+      <circle cx="256" cy="276" r="17.5" fill="black"/>
+      <circle cx="355" cy="350" r="17" fill="black"/>
+    </mask>
+
+    <!-- Knockout on back neural ODE trajectory mesh behind V -->
+    <mask id="vsciml-back-knockout" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="white"/>
+      <g transform="translate(120, 126) scale(0.54)" fill="black" stroke="black" stroke-width="20" stroke-linejoin="round">
+        <path d="M 318.422 453.543 L 463.705 49.541 C 466.168 42.689 462.285 37.693 455.037 38.392 L 340.786 49.398 C 333.539 50.097 325.71 56.246 323.316 63.121 L 188.843 449.216 C 186.447 456.091 190.414 461.673 197.695 461.673 L 308.901 461.673 C 312.541 461.673 316.497 458.893 317.729 455.466 L 318.422 453.543 Z"/>
+        <path d="M 44.963 38.392 L 159.214 49.398 C 166.461 50.097 174.298 56.243 176.704 63.115 L 314.022 455.448 C 315.224 458.885 313.245 461.673 309.604 461.673 L 197.695 461.673 C 190.414 461.673 182.502 456.111 180.038 449.259 L 36.295 49.541 C 33.832 42.689 37.715 37.693 44.963 38.392 Z"/>
+      </g>
+    </mask>
+  </defs>
+
+  <!-- 1. Back neural collocation & phase-portrait harmonics -->
+  <g mask="url(#vsciml-back-knockout)" fill="none" stroke-linecap="round">
+    <path d="M 58 276 C 122 374, 192 374, 256 276 C 320 178, 390 178, 454 276" stroke="url(#vsciml-wave)" stroke-width="11" opacity="0.54"/>
+    <path d="M 157 188 L 256 64 L 355 188 M 157 364 L 256 448 L 355 364" stroke="#7B93B2" stroke-width="7" stroke-dasharray="9 9" opacity="0.48"/>
+    <line x1="256" y1="64" x2="256" y2="448" stroke="#7B93B2" stroke-width="7" stroke-dasharray="9 9" opacity="0.42"/>
+  </g>
+
+  <!-- 2. Open Harmonic Phase-Space Portal Arcs (Top & Bottom) -->
+  <g fill="none" stroke-width="17" stroke-linecap="round">
+    <path d="M 98 156 A 192 192 0 0 1 414 156" stroke="url(#vsciml-wave)"/>
+    <path d="M 414 356 A 192 192 0 0 1 98 356" stroke="url(#vsciml-wave)"/>
+  </g>
+
+  <!-- 3. Official V emblem -->
+  <g mask="url(#vsciml-v-knockout)">
+    <g transform="translate(120, 126) scale(0.54)">
+      <path d="M 318.422 453.543 L 463.705 49.541 C 466.168 42.689 462.285 37.693 455.037 38.392 L 340.786 49.398 C 333.539 50.097 325.71 56.246 323.316 63.121 L 188.843 449.216 C 186.447 456.091 190.414 461.673 197.695 461.673 L 308.901 461.673 C 312.541 461.673 316.497 458.893 317.729 455.466 L 318.422 453.543 Z" fill="url(#vsciml-v-right)"/>
+      <path d="M 244.0 278.0 L 258.5 268.0 L 323.5 453.0 L 309.0 461.673 L 300.0 456.0 Z" fill="#1E2D40" opacity="0.28"/>
+      <path d="M 44.963 38.392 L 159.214 49.398 C 166.461 50.097 174.298 56.243 176.704 63.115 L 314.022 455.448 C 315.224 458.885 313.245 461.673 309.604 461.673 L 197.695 461.673 C 190.414 461.673 182.502 456.111 180.038 449.259 L 36.295 49.541 C 33.832 42.689 37.715 37.693 44.963 38.392 Z" fill="url(#vsciml-v-left)"/>
+    </g>
+  </g>
+
+  <!-- 4. Foreground PINN / Spectral Wavefront weaving across V -->
+  <path d="M 58 276 C 122 178, 192 178, 256 276 C 320 374, 390 374, 454 276" fill="none" stroke="url(#vsciml-wave)" stroke-width="15" stroke-linecap="round"/>
+
+  <!-- 5. Neural & Collocation Nodes -->
+  <g>
+    <circle cx="256" cy="64" r="18" fill="url(#vsciml-violet)"/>
+    <circle cx="256" cy="64" r="6.8" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="256" cy="448" r="18" fill="url(#vsciml-violet)"/>
+    <circle cx="256" cy="448" r="6.8" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="58" cy="276" r="16" fill="url(#vsciml-rose)"/>
+    <circle cx="58" cy="276" r="6" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="454" cy="276" r="16" fill="url(#vsciml-cyan)"/>
+    <circle cx="454" cy="276" r="6" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="157" cy="202" r="11.5" fill="url(#vsciml-rose)"/>
+    <circle cx="157" cy="202" r="4.3" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="256" cy="276" r="12" fill="url(#vsciml-violet)"/>
+    <circle cx="256" cy="276" r="4.5" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="355" cy="350" r="11.5" fill="url(#vsciml-cyan)"/>
+    <circle cx="355" cy="350" r="4.3" fill="#FFFFFF" opacity="0.92"/>
+  </g>
+</svg>
