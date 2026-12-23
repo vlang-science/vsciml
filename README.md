@@ -94,7 +94,7 @@ Run from `~/.vmodules/` after confirming zero other `v` processes (`pgrep -a -x 
 
 ```bash
 ./vsciml/bin/test
-python3 vsciml/tools/audit_public_docs.py --root vsciml --summary
+v run vsciml/tools/audit_public_docs.vsh --root vsciml --summary
 node --test vsciml/.github/danger/dangerfile.test.mjs
 ```
 
