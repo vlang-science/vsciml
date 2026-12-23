@@ -33,7 +33,7 @@ library** in the Vlang Science stack.
 | `examples/` | Standalone runnable `main.v` scientific ML programs | Compiled & executed by `bin/test` |
 | `benchmarks/` | Reproducible `-prod` single-core benchmarks vs `vsl.ode` & Python/NumPy | Warm-up outside timing loops |
 | `assets/` | Transparent SVG & PNG brand logos (`vsciml-logo.{svg,png}`) | QA-verified on light & dark themes |
-| `bin/`, `tools/`, `.github/` | Sequential runner (`bin/test`), `audit_public_docs.py`, Danger.js, CI/MegaLinter workflows | |
+| `bin/`, `tools/`, `.github/` | Sequential runner (`bin/test`), `audit_public_docs.vsh`, Danger.js, CI/MegaLinter workflows | |
 | `docs/` | Architecture specification, ADRs (`docs/adr/`), and verification contracts | |
 
 Do **not** introduce new top-level directories or `*/v.mod` submodules without updating this map,
@@ -49,6 +49,6 @@ processes (`pgrep -a -x v || true`), from `~/.vmodules/` (not inside `./vsciml`)
 
 ```bash
 ./vsciml/bin/test
-python3 vsciml/tools/audit_public_docs.py --root vsciml --summary
+v run vsciml/tools/audit_public_docs.vsh --root vsciml --summary
 node --test vsciml/.github/danger/dangerfile.test.mjs
 ```

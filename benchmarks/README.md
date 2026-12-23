@@ -13,5 +13,5 @@ This directory provides reproducible single-core (`taskset -c 0`) `-prod` benchm
 ## Running
 
 ```bash
-python3 vsciml/benchmarks/run_benchmarks.py
+v run vsciml/benchmarks/run_benchmarks.vsh
 ```
