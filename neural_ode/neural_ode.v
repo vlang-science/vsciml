@@ -1,6 +1,7 @@
 module neural_ode
 
 import math
+import simd
 import vsl.dist
 import vsl.ode
 import vtl
@@ -332,6 +333,84 @@ pub fn (n &NeuralOde) forward(y0 []f64, t_start f64, t_end f64, output_times []f
 	}
 }
 
+@[direct_array_access]
+fn rk4_stage_f64(mut tmp []f64, y []f64, k []f64, scale f64) {
+	n := y.len
+	s_v := simd.splat_f64x4(scale)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		yv := simd.load_f64x4_at(y, i)
+		kv := simd.load_f64x4_at(k, i)
+		kv.mul_add(s_v, yv).store_at(mut tmp, i)
+	}
+	for ; i < n; i++ {
+		tmp[i] = y[i] + scale * k[i]
+	}
+}
+
+@[direct_array_access]
+fn rk4_update_f64(mut y []f64, k1 []f64, k2 []f64, k3 []f64, k4 []f64, h6 f64) {
+	n := y.len
+	two := simd.splat_f64x4(2.0)
+	h6_v := simd.splat_f64x4(h6)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		yv := simd.load_f64x4_at(y, i)
+		v1 := simd.load_f64x4_at(k1, i)
+		v2 := simd.load_f64x4_at(k2, i)
+		v3 := simd.load_f64x4_at(k3, i)
+		v4 := simd.load_f64x4_at(k4, i)
+		(v1 + (v2 + v3) * two + v4).mul_add(h6_v, yv).store_at(mut y, i)
+	}
+	for ; i < n; i++ {
+		y[i] += h6 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
+	}
+}
+
+@[direct_array_access]
+fn add_inplace_f64(mut dst []f64, src []f64) {
+	n := dst.len
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		(simd.load_f64x4_at(dst, i) + simd.load_f64x4_at(src, i)).store_at(mut dst, i)
+	}
+	for ; i < n; i++ {
+		dst[i] += src[i]
+	}
+}
+
+@[direct_array_access]
+fn adam_step_f64(mut theta []f64, mut m1 []f64, mut m2 []f64, grad []f64, beta1 f64, beta2 f64, inv_b1 f64, inv_b2 f64, lr f64, eps f64) {
+	n := theta.len
+	b1_v := simd.splat_f64x4(beta1)
+	om_b1 := simd.splat_f64x4(1.0 - beta1)
+	b2_v := simd.splat_f64x4(beta2)
+	om_b2 := simd.splat_f64x4(1.0 - beta2)
+	ib1_v := simd.splat_f64x4(inv_b1)
+	ib2_v := simd.splat_f64x4(inv_b2)
+	lr_v := simd.splat_f64x4(lr)
+	eps_v := simd.splat_f64x4(eps)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		g := simd.load_f64x4_at(grad, i)
+		m1_new := simd.load_f64x4_at(m1, i).mul_add(b1_v, om_b1 * g)
+		m2_new := simd.load_f64x4_at(m2, i).mul_add(b2_v, om_b2 * (g * g))
+		m1_new.store_at(mut m1, i)
+		m2_new.store_at(mut m2, i)
+		th := simd.load_f64x4_at(theta, i)
+		(th - lr_v * (m1_new * ib1_v) / ((m2_new * ib2_v).sqrt() + eps_v)).store_at(mut theta,
+			i)
+	}
+	for ; i < n; i++ {
+		g := grad[i]
+		m1[i] = beta1 * m1[i] + (1.0 - beta1) * g
+		m2[i] = beta2 * m2[i] + (1.0 - beta2) * g * g
+		m_hat := m1[i] * inv_b1
+		v_hat := m2[i] * inv_b2
+		theta[i] -= lr * m_hat / (math.sqrt(v_hat) + eps)
+	}
+}
+
 // forward_rk4 integrates the Neural ODE using fixed-step classical 4th-order Runge-Kutta.
 pub fn (n &NeuralOde) forward_rk4(y0 []f64, t_start f64, t_end f64, n_steps int) ![]f64 {
 	if y0.len != n.state_dim {
@@ -350,21 +429,13 @@ pub fn (n &NeuralOde) forward_rk4(y0 []f64, t_start f64, t_end f64, n_steps int)
 	mut tmp := []f64{len: n.state_dim}
 	for _ in 0 .. n_steps {
 		k1 := neural_ode_rhs(t, y, params)
-		for i in 0 .. n.state_dim {
-			tmp[i] = y[i] + 0.5 * h * k1[i]
-		}
+		rk4_stage_f64(mut tmp, y, k1, 0.5 * h)
 		k2 := neural_ode_rhs(t + 0.5 * h, tmp, params)
-		for i in 0 .. n.state_dim {
-			tmp[i] = y[i] + 0.5 * h * k2[i]
-		}
+		rk4_stage_f64(mut tmp, y, k2, 0.5 * h)
 		k3 := neural_ode_rhs(t + 0.5 * h, tmp, params)
-		for i in 0 .. n.state_dim {
-			tmp[i] = y[i] + h * k3[i]
-		}
+		rk4_stage_f64(mut tmp, y, k3, h)
 		k4 := neural_ode_rhs(t + h, tmp, params)
-		for i in 0 .. n.state_dim {
-			y[i] += (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
-		}
+		rk4_update_f64(mut y, k1, k2, k3, k4, h / 6.0)
 		t += h
 	}
 	return y
@@ -459,22 +530,14 @@ pub fn (mut n NeuralOde) fit(y0_batch [][]f64, t_start f64, t_end f64, target_ba
 				dloss_dy1[k] = scale * diff
 			}
 			adj := n.adjoint_gradients(y0_batch[b], t_start, t_end, dloss_dy1)!
-			for p in 0 .. theta.len {
-				grad_accum[p] += adj.grad_theta[p]
-			}
+			add_inplace_f64(mut grad_accum, adj.grad_theta)
 		}
 		history << total_loss / f64(y0_batch.len * n.state_dim)
 
-		b1_corr := 1.0 - math.pow(beta1, f64(epoch))
-		b2_corr := 1.0 - math.pow(beta2, f64(epoch))
-		for p in 0 .. theta.len {
-			g := grad_accum[p]
-			m1[p] = beta1 * m1[p] + (1.0 - beta1) * g
-			m2[p] = beta2 * m2[p] + (1.0 - beta2) * g * g
-			m_hat := m1[p] / b1_corr
-			v_hat := m2[p] / b2_corr
-			theta[p] -= cfg.learning_rate * m_hat / (math.sqrt(v_hat) + eps)
-		}
+		inv_b1 := 1.0 / (1.0 - math.pow(beta1, f64(epoch)))
+		inv_b2 := 1.0 / (1.0 - math.pow(beta2, f64(epoch)))
+		adam_step_f64(mut theta, mut m1, mut m2, grad_accum, beta1, beta2, inv_b1, inv_b2,
+			cfg.learning_rate, eps)
 		n.set_params(theta)!
 	}
 	return history

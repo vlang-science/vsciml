@@ -1,6 +1,8 @@
 module uq
 
 import math
+import simd
+import sync
 import vsl.dist
 import vsl.la
 import vtl
@@ -143,6 +145,21 @@ pub fn fit_laplace_1d(xs []f64, ys []f64, cfg LaplaceConfig) !LaplacePosterior {
 	}
 }
 
+@[direct_array_access]
+fn uq_dot_f64(a []f64, b []f64) f64 {
+	n := a.len
+	mut acc_v := simd.splat_f64x4(0.0)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		acc_v = simd.load_f64x4_at(a, i).mul_add(simd.load_f64x4_at(b, i), acc_v)
+	}
+	mut acc := acc_v.sum()
+	for ; i < n; i++ {
+		acc += a[i] * b[i]
+	}
+	return acc
+}
+
 // predict evaluates predictive mean and standard deviation `sqrt(noise^2 + j^T Sigma j)`.
 pub fn (lp &LaplacePosterior) predict(xs []f64) !PredictionSummary {
 	if xs.len == 0 {
@@ -159,10 +176,7 @@ pub fn (lp &LaplacePosterior) predict(xs []f64) !PredictionSummary {
 			return error('uq.LaplacePosterior.predict: query points must be finite')
 		}
 		feats := eval_poly_features(x, lp.basis_degree)
-		mut mu := 0.0
-		for j in 0 .. p {
-			mu += feats[j] * lp.theta_map[j]
-		}
+		mu := uq_dot_f64(feats, lp.theta_map)
 		mut quad := 0.0
 		for r in 0 .. p {
 			mut row_sum := 0.0
@@ -374,12 +388,38 @@ pub fn fit_deep_ensemble(x_data [][]f64, y_data []f64, cfg EnsembleConfig) !Deep
 	x_t := vtl.from_array(flat_x, [x_data.len, input_dim])!
 	y_t := vtl.from_array(y_data, [y_data.len, 1])!
 
-	mut members := []UqMlpMember{cap: cfg.n_models}
-	for m_idx in 0 .. cfg.n_models {
-		seed := cfg.seed + u64(m_idx + 1) * u64(0x9e3779b97f4a7c15)
-		mut member := new_uq_member(input_dim, cfg.hidden_dims, cfg.prior_scale, seed)!
-		train_uq_member(mut member, x_t, y_t, cfg.learning_rate, cfg.epochs)!
-		members << member
+	mut members := []UqMlpMember{len: cfg.n_models}
+	mut err_msgs := []string{len: cfg.n_models}
+	mut members_ref := &members
+	mut errs_ref := &err_msgs
+	hidden_dims := cfg.hidden_dims.clone()
+	prior_scale := cfg.prior_scale
+	lr := cfg.learning_rate
+	epochs := cfg.epochs
+	base_seed := cfg.seed
+
+	sync.parallel_for(0, cfg.n_models, fn [input_dim, hidden_dims, prior_scale, lr, epochs, base_seed, x_t, y_t, mut members_ref, mut errs_ref] (m_idx int) {
+		seed := base_seed + u64(m_idx + 1) * u64(0x9e3779b97f4a7c15)
+		mut member := new_uq_member(input_dim, hidden_dims, prior_scale, seed) or {
+			unsafe {
+				errs_ref[m_idx] = err.msg()
+			}
+			return
+		}
+		train_uq_member(mut member, x_t, y_t, lr, epochs) or {
+			unsafe {
+				errs_ref[m_idx] = err.msg()
+			}
+			return
+		}
+		unsafe {
+			members_ref[m_idx] = member
+		}
+	})
+	for msg in err_msgs {
+		if msg.len > 0 {
+			return error(msg)
+		}
 	}
 	return DeepEnsemble{
 		input_dim: input_dim
@@ -408,7 +448,12 @@ pub fn (e &DeepEnsemble) predict(x_query [][]f64) !PredictionSummary {
 	}
 	q_t := vtl.from_array(flat_q, [x_query.len, e.input_dim])!
 	mut member_preds := [][]f64{len: e.members.len}
-	for m_idx, member in e.members {
+	mut pred_errs := []string{len: e.members.len}
+	mut preds_ref := &member_preds
+	mut errs_ref := &pred_errs
+	members := e.members
+	sync.parallel_for(0, members.len, fn [members, q_t, mut preds_ref, mut errs_ref] (m_idx int) {
+		member := members[m_idx]
 		mut ctx := autograd.ctx[f64]()
 		ctx.no_grad = true
 		mut w_vars := []&autograd.Variable[f64]{cap: member.weights.len}
@@ -418,10 +463,32 @@ pub fn (e &DeepEnsemble) predict(x_query [][]f64) !PredictionSummary {
 			b_vars << ctx.variable(member.biases[l], requires_grad: false)
 		}
 		q_var := ctx.variable(q_t, requires_grad: false)
-		out := member.forward_var(ctx, q_var, w_vars, b_vars)!
-		prior_q := member.eval_prior(q_t)!
-		total_q := out.value.add(prior_q)!
-		member_preds[m_idx] = total_q.to_array()
+		out := member.forward_var(ctx, q_var, w_vars, b_vars) or {
+			unsafe {
+				errs_ref[m_idx] = err.msg()
+			}
+			return
+		}
+		prior_q := member.eval_prior(q_t) or {
+			unsafe {
+				errs_ref[m_idx] = err.msg()
+			}
+			return
+		}
+		total_q := out.value.add(prior_q) or {
+			unsafe {
+				errs_ref[m_idx] = err.msg()
+			}
+			return
+		}
+		unsafe {
+			preds_ref[m_idx] = total_q.to_array()
+		}
+	})
+	for msg in pred_errs {
+		if msg.len > 0 {
+			return error(msg)
+		}
 	}
 
 	mut means := []f64{len: x_query.len}

@@ -1,6 +1,7 @@
 module operators
 
 import math
+import simd
 import vsl.dist
 import vsl.fft
 import vtl
@@ -132,7 +133,7 @@ fn init_normal_tensor(mut rng dist.RNG, shape []int, scale f64) !&vtl.Tensor[f64
 	return vtl.from_array(data, shape)
 }
 
-// spectral_conv_forward executes 1D spectral convolution on `[in_channels, n_grid]`
+// forward executes 1D spectral convolution on `[in_channels, n_grid]`
 // using `vsl.fft` complex forward and inverse transforms.
 pub fn (s &SpectralConv1d) forward(x &vtl.Tensor[f64]) !&vtl.Tensor[f64] {
 	if x.rank() != 2 || x.shape[0] != s.in_channels {
@@ -242,6 +243,83 @@ struct FnoBlockCache {
 	x_hat    [][]f64
 	pre_act  []f64
 	has_tanh bool
+}
+
+@[direct_array_access]
+fn add_slices_f64(mut dst []f64, a []f64, b []f64) {
+	n := dst.len
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		(simd.load_f64x4_at(a, i) + simd.load_f64x4_at(b, i)).store_at(mut dst, i)
+	}
+	for ; i < n; i++ {
+		dst[i] = a[i] + b[i]
+	}
+}
+
+@[direct_array_access]
+fn mse_loss_grad_f64(pred []f64, tgt []f64, mut d_pred []f64) f64 {
+	n := pred.len
+	scale := 2.0 / f64(n)
+	scale_v := simd.splat_f64x4(scale)
+	mut loss_v := simd.splat_f64x4(0.0)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		diff := simd.load_f64x4_at(pred, i) - simd.load_f64x4_at(tgt, i)
+		loss_v = diff.mul_add(diff, loss_v)
+		(scale_v * diff).store_at(mut d_pred, i)
+	}
+	mut loss := loss_v.sum()
+	for ; i < n; i++ {
+		diff := pred[i] - tgt[i]
+		loss += diff * diff
+		d_pred[i] = scale * diff
+	}
+	return loss / f64(n)
+}
+
+@[direct_array_access]
+fn fno_axpy_f64(mut dst []f64, scale f64, src []f64) {
+	n := dst.len
+	s_v := simd.splat_f64x4(scale)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		simd.load_f64x4_at(src, i).mul_add(s_v, simd.load_f64x4_at(dst, i)).store_at(mut dst,
+			i)
+	}
+	for ; i < n; i++ {
+		dst[i] += scale * src[i]
+	}
+}
+
+@[direct_array_access]
+fn fno_adam_step_f64(mut theta []f64, mut m1 []f64, mut m2 []f64, grad []f64, beta1 f64, beta2 f64, inv_b1 f64, inv_b2 f64, lr f64, eps f64) {
+	n := theta.len
+	b1_v := simd.splat_f64x4(beta1)
+	om_b1 := simd.splat_f64x4(1.0 - beta1)
+	b2_v := simd.splat_f64x4(beta2)
+	om_b2 := simd.splat_f64x4(1.0 - beta2)
+	ib1_v := simd.splat_f64x4(inv_b1)
+	ib2_v := simd.splat_f64x4(inv_b2)
+	lr_v := simd.splat_f64x4(lr)
+	eps_v := simd.splat_f64x4(eps)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		g := simd.load_f64x4_at(grad, i)
+		m1_new := simd.load_f64x4_at(m1, i).mul_add(b1_v, om_b1 * g)
+		m2_new := simd.load_f64x4_at(m2, i).mul_add(b2_v, om_b2 * (g * g))
+		m1_new.store_at(mut m1, i)
+		m2_new.store_at(mut m2, i)
+		th := simd.load_f64x4_at(theta, i)
+		(th - lr_v * (m1_new * ib1_v) / ((m2_new * ib2_v).sqrt() + eps_v)).store_at(mut theta,
+			i)
+	}
+	for ; i < n; i++ {
+		g := grad[i]
+		m1[i] = beta1 * m1[i] + (1.0 - beta1) * g
+		m2[i] = beta2 * m2[i] + (1.0 - beta2) * g * g
+		theta[i] -= lr * (m1[i] * inv_b1) / (math.sqrt(m2[i] * inv_b2) + eps)
+	}
 }
 
 fn channel_linear_backward(x []f64, c_in int, n int, w []f64, c_out int, dy []f64) ([]f64, []f64, []f64) {
@@ -401,9 +479,7 @@ pub fn (f &Fno1d) gradients(x &vtl.Tensor[f64], target &vtl.Tensor[f64]) !(f64, 
 			block.skip_b)!
 		skip_arr := skip_t.to_array()
 		mut pre_act := []f64{len: f.width * n}
-		for i in 0 .. pre_act.len {
-			pre_act[i] = spec_arr[i] + skip_arr[i]
-		}
+		add_slices_f64(mut pre_act, spec_arr, skip_arr)
 		has_tanh := idx < f.blocks.len - 1
 		if has_tanh {
 			for i, v in pre_act {
@@ -425,15 +501,8 @@ pub fn (f &Fno1d) gradients(x &vtl.Tensor[f64], target &vtl.Tensor[f64]) !(f64, 
 	pred_arr := pred_t.to_array()
 	tgt_arr := target.to_array()
 
-	mut loss := 0.0
 	mut d_pred := []f64{len: pred_arr.len}
-	scale_loss := 2.0 / f64(pred_arr.len)
-	for i in 0 .. pred_arr.len {
-		diff := pred_arr[i] - tgt_arr[i]
-		loss += diff * diff
-		d_pred[i] = scale_loss * diff
-	}
-	loss /= f64(pred_arr.len)
+	loss := mse_loss_grad_f64(pred_arr, tgt_arr, mut d_pred)
 
 	mut d_h, d_proj_w, d_proj_b := channel_linear_backward(h_cur, f.width, n, f.proj_w.to_array(),
 		f.out_channels, d_pred)
@@ -569,22 +638,17 @@ pub fn (mut f Fno1d) fit(inputs []&vtl.Tensor[f64], targets []&vtl.Tensor[f64], 
 	for epoch in 1 .. cfg.epochs + 1 {
 		mut loss_sum := 0.0
 		mut g_sum := []f64{len: theta.len}
+		inv_inputs := 1.0 / f64(inputs.len)
 		for i in 0 .. inputs.len {
 			l, g := f.gradients(inputs[i], targets[i])!
 			loss_sum += l
-			for p in 0 .. theta.len {
-				g_sum[p] += g[p] / f64(inputs.len)
-			}
+			fno_axpy_f64(mut g_sum, inv_inputs, g)
 		}
-		history << loss_sum / f64(inputs.len)
-		b1_c := 1.0 - math.pow(beta1, f64(epoch))
-		b2_c := 1.0 - math.pow(beta2, f64(epoch))
-		for p in 0 .. theta.len {
-			g := g_sum[p]
-			m1[p] = beta1 * m1[p] + (1.0 - beta1) * g
-			m2[p] = beta2 * m2[p] + (1.0 - beta2) * g * g
-			theta[p] -= cfg.learning_rate * (m1[p] / b1_c) / (math.sqrt(m2[p] / b2_c) + eps)
-		}
+		history << loss_sum * inv_inputs
+		inv_b1 := 1.0 / (1.0 - math.pow(beta1, f64(epoch)))
+		inv_b2 := 1.0 / (1.0 - math.pow(beta2, f64(epoch)))
+		fno_adam_step_f64(mut theta, mut m1, mut m2, g_sum, beta1, beta2, inv_b1, inv_b2,
+			cfg.learning_rate, eps)
 		f.set_params(theta)!
 	}
 	return history
