@@ -1,6 +1,7 @@
 module sindy
 
 import math
+import simd
 import vsl.la
 import vsl.ode
 
@@ -137,6 +138,7 @@ fn build_basis_terms(state_dim int, cfg LibraryConfig) ![]BasisTerm {
 	return terms
 }
 
+@[direct_array_access; noalloc]
 fn eval_term(term BasisTerm, row []f64) f64 {
 	if term.trig_kind == 1 {
 		return math.sin(row[term.trig_var])
@@ -346,6 +348,20 @@ pub fn fit_stlsq(x [][]f64, dx [][]f64, lib_cfg LibraryConfig, cfg SindyConfig) 
 	}
 }
 
+@[direct_array_access]
+fn sindy_axpy_f64(mut dst []f64, scale f64, coeff []f64) {
+	n := dst.len
+	s_v := simd.splat_f64x4(scale)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		simd.load_f64x4_at(coeff, i).mul_add(s_v, simd.load_f64x4_at(dst, i)).store_at(mut dst,
+			i)
+	}
+	for ; i < n; i++ {
+		dst[i] += scale * coeff[i]
+	}
+}
+
 // predict evaluates the discovered ODE right-hand side `dx/dt = f(x)` at a single state.
 pub fn (m &SindyModel) predict(state []f64) ![]f64 {
 	if state.len != m.state_dim {
@@ -354,11 +370,8 @@ pub fn (m &SindyModel) predict(state []f64) ![]f64 {
 	mut out := []f64{len: m.state_dim}
 	for f, term in m.terms {
 		val := eval_term(term, state)
-		for s in 0 .. m.state_dim {
-			c := m.coefficients[f][s]
-			if c != 0.0 {
-				out[s] += val * c
-			}
+		if val != 0.0 {
+			sindy_axpy_f64(mut out, val, m.coefficients[f])
 		}
 	}
 	return out

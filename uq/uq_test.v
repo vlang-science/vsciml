@@ -87,3 +87,29 @@ fn test_uq_validation_rejects_invalid_inputs() ! {
 		assert false, 'expected n_models < 2 to fail'
 	}
 }
+
+fn test_deep_ensemble_parallel_determinism() ! {
+	mut x_train := [][]f64{}
+	mut y_train := []f64{}
+	for i in 0 .. 8 {
+		x := -1.0 + 2.0 * f64(i) / 7.0
+		x_train << [x]
+		y_train << math.sin(x)
+	}
+	cfg := EnsembleConfig{
+		n_models:      4
+		hidden_dims:   [8, 8]
+		learning_rate: 0.02
+		epochs:        40
+		seed:          314
+	}
+	e1 := fit_deep_ensemble(x_train, y_train, cfg)!
+	e2 := fit_deep_ensemble(x_train, y_train, cfg)!
+	q := [[-0.5], [0.0], [0.5]]
+	p1 := e1.predict(q)!
+	p2 := e2.predict(q)!
+	for i in 0 .. q.len {
+		assert math.abs(p1.mean[i] - p2.mean[i]) < 1e-12
+		assert math.abs(p1.epistemic_std[i] - p2.epistemic_std[i]) < 1e-12
+	}
+}

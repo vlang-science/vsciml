@@ -1,6 +1,7 @@
 module pinn
 
 import math
+import simd
 import vsl.dist
 import vtl
 import vtl.autograd
@@ -337,18 +338,45 @@ fn new_adam_flat_state(n int, lr f64) AdamFlatState {
 	}
 }
 
+@[direct_array_access]
+fn adam_update_f64(mut theta []f64, mut m1 []f64, mut m2 []f64, grad []f64, beta1 f64, beta2 f64, inv_b1 f64, inv_b2 f64, lr f64, eps f64) {
+	n := theta.len
+	b1_v := simd.splat_f64x4(beta1)
+	om_b1 := simd.splat_f64x4(1.0 - beta1)
+	b2_v := simd.splat_f64x4(beta2)
+	om_b2 := simd.splat_f64x4(1.0 - beta2)
+	ib1_v := simd.splat_f64x4(inv_b1)
+	ib2_v := simd.splat_f64x4(inv_b2)
+	lr_v := simd.splat_f64x4(lr)
+	eps_v := simd.splat_f64x4(eps)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		g := simd.load_f64x4_at(grad, i)
+		m1_new := simd.load_f64x4_at(m1, i).mul_add(b1_v, om_b1 * g)
+		m2_new := simd.load_f64x4_at(m2, i).mul_add(b2_v, om_b2 * (g * g))
+		m1_new.store_at(mut m1, i)
+		m2_new.store_at(mut m2, i)
+		m_hat := m1_new * ib1_v
+		v_hat := m2_new * ib2_v
+		th := simd.load_f64x4_at(theta, i)
+		(th - lr_v * m_hat / (v_hat.sqrt() + eps_v)).store_at(mut theta, i)
+	}
+	for ; i < n; i++ {
+		g := grad[i]
+		m1[i] = beta1 * m1[i] + (1.0 - beta1) * g
+		m2[i] = beta2 * m2[i] + (1.0 - beta2) * g * g
+		m_hat := m1[i] * inv_b1
+		v_hat := m2[i] * inv_b2
+		theta[i] -= lr * m_hat / (math.sqrt(v_hat) + eps)
+	}
+}
+
 fn (mut s AdamFlatState) step(mut theta []f64, grad []f64) {
 	s.t++
-	b1_corr := 1.0 - math.pow(s.beta1, f64(s.t))
-	b2_corr := 1.0 - math.pow(s.beta2, f64(s.t))
-	for i in 0 .. theta.len {
-		g := grad[i]
-		s.m1[i] = s.beta1 * s.m1[i] + (1.0 - s.beta1) * g
-		s.m2[i] = s.beta2 * s.m2[i] + (1.0 - s.beta2) * g * g
-		m_hat := s.m1[i] / b1_corr
-		v_hat := s.m2[i] / b2_corr
-		theta[i] -= s.lr * m_hat / (math.sqrt(v_hat) + s.eps)
-	}
+	inv_b1 := 1.0 / (1.0 - math.pow(s.beta1, f64(s.t)))
+	inv_b2 := 1.0 / (1.0 - math.pow(s.beta2, f64(s.t)))
+	adam_update_f64(mut theta, mut s.m1, mut s.m2, grad, s.beta1, s.beta2, inv_b1, inv_b2,
+		s.lr, s.eps)
 }
 
 struct LbfgsState {
@@ -359,48 +387,85 @@ mut:
 	rho_hist []f64
 }
 
+@[direct_array_access]
 fn dot_f64(a []f64, b []f64) f64 {
-	mut acc := 0.0
-	for i in 0 .. a.len {
+	n := a.len
+	mut acc_v := simd.splat_f64x4(0.0)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		acc_v = simd.load_f64x4_at(a, i).mul_add(simd.load_f64x4_at(b, i), acc_v)
+	}
+	mut acc := acc_v.sum()
+	for ; i < n; i++ {
 		acc += a[i] * b[i]
 	}
 	return acc
+}
+
+@[direct_array_access]
+fn axpy_f64(mut dst []f64, scale f64, src []f64) {
+	n := dst.len
+	s_v := simd.splat_f64x4(scale)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		d := simd.load_f64x4_at(dst, i)
+		x := simd.load_f64x4_at(src, i)
+		x.mul_add(s_v, d).store_at(mut dst, i)
+	}
+	for ; i < n; i++ {
+		dst[i] += scale * src[i]
+	}
+}
+
+@[direct_array_access]
+fn scale_into_f64(mut dst []f64, scale f64, src []f64) {
+	n := dst.len
+	s_v := simd.splat_f64x4(scale)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		(s_v * simd.load_f64x4_at(src, i)).store_at(mut dst, i)
+	}
+	for ; i < n; i++ {
+		dst[i] = scale * src[i]
+	}
+}
+
+@[direct_array_access]
+fn negate_in_place_f64(mut dst []f64) {
+	n := dst.len
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		simd.load_f64x4_at(dst, i).neg().store_at(mut dst, i)
+	}
+	for ; i < n; i++ {
+		dst[i] = -dst[i]
+	}
 }
 
 fn (l &LbfgsState) direction(grad []f64) []f64 {
 	mut q := grad.clone()
 	k := l.s_hist.len
 	if k == 0 {
-		for i in 0 .. q.len {
-			q[i] = -q[i]
-		}
+		negate_in_place_f64(mut q)
 		return q
 	}
 	mut alpha := []f64{len: k}
 	for i := k - 1; i >= 0; i-- {
 		alpha[i] = l.rho_hist[i] * dot_f64(l.s_hist[i], q)
-		for j in 0 .. q.len {
-			q[j] -= alpha[i] * l.y_hist[i][j]
-		}
+		axpy_f64(mut q, -alpha[i], l.y_hist[i])
 	}
 	last_s := l.s_hist[k - 1]
 	last_y := l.y_hist[k - 1]
 	yy := dot_f64(last_y, last_y)
 	gamma := if yy > 1e-20 { dot_f64(last_s, last_y) / yy } else { 1.0 }
 	mut r := []f64{len: q.len}
-	for j in 0 .. q.len {
-		r[j] = gamma * q[j]
-	}
+	scale_into_f64(mut r, gamma, q)
 	for i in 0 .. k {
 		beta := l.rho_hist[i] * dot_f64(l.y_hist[i], r)
 		coeff := alpha[i] - beta
-		for j in 0 .. r.len {
-			r[j] += coeff * l.s_hist[i][j]
-		}
+		axpy_f64(mut r, coeff, l.s_hist[i])
 	}
-	for j in 0 .. r.len {
-		r[j] = -r[j]
-	}
+	negate_in_place_f64(mut r)
 	return r
 }
 
@@ -683,18 +748,37 @@ pub fn relative_l2_error(pred []f64, exact []f64) !f64 {
 	if pred.len == 0 || pred.len != exact.len {
 		return error('pinn.relative_l2_error: arrays must be non-empty and of equal length')
 	}
-	mut num := 0.0
-	mut den := 0.0
 	for i in 0 .. pred.len {
 		if !math.is_finite(pred[i]) || !math.is_finite(exact[i]) {
 			return error('pinn.relative_l2_error: inputs must be finite')
 		}
-		d := pred[i] - exact[i]
-		num += d * d
-		den += exact[i] * exact[i]
 	}
+	num, den := l2_error_sums_f64(pred, exact)
 	if den == 0.0 {
 		return math.sqrt(num / f64(pred.len))
 	}
 	return math.sqrt(num / den)
+}
+
+@[direct_array_access]
+fn l2_error_sums_f64(pred []f64, exact []f64) (f64, f64) {
+	n := pred.len
+	mut num_v := simd.splat_f64x4(0.0)
+	mut den_v := simd.splat_f64x4(0.0)
+	mut i := 0
+	for ; i + 4 <= n; i += 4 {
+		p := simd.load_f64x4_at(pred, i)
+		e := simd.load_f64x4_at(exact, i)
+		d := p - e
+		num_v = d.mul_add(d, num_v)
+		den_v = e.mul_add(e, den_v)
+	}
+	mut num := num_v.sum()
+	mut den := den_v.sum()
+	for ; i < n; i++ {
+		d := pred[i] - exact[i]
+		num += d * d
+		den += exact[i] * exact[i]
+	}
+	return num, den
 }

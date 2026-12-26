@@ -106,3 +106,34 @@ fn test_pinn_rejects_invalid_config_and_domain() ! {
 		assert false, 'expected negative diffusivity alpha to fail'
 	}
 }
+
+fn test_pinn_simd_kernels_match_scalar_across_tail_lengths() ! {
+	for n in [1, 3, 4, 5, 7, 8, 13, 19] {
+		mut a := []f64{len: n}
+		mut b := []f64{len: n}
+		mut dst := []f64{len: n}
+		mut dst_ref := []f64{len: n}
+		mut scalar_dot := 0.0
+		for i in 0 .. n {
+			a[i] = f64(i + 1) * 0.3 - 1.2
+			b[i] = f64(i % 5) * 0.4 - 0.5
+			dst[i] = f64(i) * 0.1
+			dst_ref[i] = dst[i] + 0.75 * b[i]
+			scalar_dot += a[i] * b[i]
+		}
+		assert math.abs(dot_f64(a, b) - scalar_dot) < 1e-12
+		axpy_f64(mut dst, 0.75, b)
+		for i in 0 .. n {
+			assert math.abs(dst[i] - dst_ref[i]) < 1e-13
+		}
+		rel := relative_l2_error(a, b)!
+		mut num := 0.0
+		mut den := 0.0
+		for i in 0 .. n {
+			d := a[i] - b[i]
+			num += d * d
+			den += b[i] * b[i]
+		}
+		assert math.abs(rel - math.sqrt(num / den)) < 1e-13
+	}
+}

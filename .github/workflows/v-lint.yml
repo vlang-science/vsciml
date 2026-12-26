@@ -98,7 +98,7 @@ jobs:
       - name: Setup V
         uses: vlang/setup-v@39e85ebb450a46c4411a8c23f3fd241e354bdc62
         with:
-          version: 60dc7622e6bc12996707172281b0e2dc8ee8445a
+          version: d339825c9603448b2cbff630078ffc2b746d5269
 
       - name: Setup V modules
         run: |
@@ -134,7 +134,7 @@ jobs:
       - name: Setup V
         uses: vlang/setup-v@39e85ebb450a46c4411a8c23f3fd241e354bdc62
         with:
-          version: 60dc7622e6bc12996707172281b0e2dc8ee8445a
+          version: d339825c9603448b2cbff630078ffc2b746d5269
 
       - name: Audit public documentation
         run: v run vsciml/tools/audit_public_docs.vsh --root vsciml --summary
