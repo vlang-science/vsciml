@@ -35,7 +35,7 @@ Scientific Machine Learning library for V `0.5.3+` built cleanly atop
 [`vsl`](https://github.com/vlang-science/vsl) and [`vtl`](https://github.com/vlang-science/vtl)
 without duplicating linear algebra, FFT, ODE, or autograd compute engines.
 
-> **Maturity:** `v0.1.0` early verified vertical slice. Core modules pass analytical baseline and
+> **Maturity:** `v0.1.1` early verified vertical slice. Core modules pass analytical baseline and
 > finite-difference gradient tests on CPU (`x86_64`). GPU execution paths remain
 > `hardware-unverified` locally.
 
