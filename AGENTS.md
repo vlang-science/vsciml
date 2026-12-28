@@ -8,7 +8,7 @@ and [`ROADMAP.md`](ROADMAP.md) before modifying code.
 
 ## 1. Purpose and Ecosystem Boundary
 
-`vsciml` (`v.mod`: `name: 'vsciml'`, `version: '0.1.0'`,
+`vsciml` (`v.mod`: `name: 'vsciml'`, `version: '0.1.1'`,
 `dependencies: ['vsl@v0.2.0-beta.7', 'vtl@v0.2.0-beta.7']`) is the **Scientific Machine Learning
 library** in the Vlang Science stack.
 
