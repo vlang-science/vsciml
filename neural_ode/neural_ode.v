@@ -5,7 +5,6 @@ import simd
 import vsl.dist
 import vsl.ode
 import vtl
-import vtl.autograd
 
 // NeuralOdeConfig configures the continuous-depth vector field and `vsl.ode.solve_rk45` solver.
 @[params]
@@ -48,7 +47,7 @@ pub:
 	n_calls    int
 }
 
-// NeuralOde pairs a `vtl.Tensor`/`vtl.autograd` vector field `f_theta(t, y)` with `vsl.ode.solve_rk45`.
+// NeuralOde pairs a `vtl.Tensor`-backed vector field `f_theta(t, y)` with `vsl.ode.solve_rk45`.
 pub struct NeuralOde {
 pub:
 	state_dim      int
@@ -162,8 +161,10 @@ fn (n &NeuralOde) pack_function_params() []f64 {
 	return packed
 }
 
-// Pure `vsl.ode.ODEFunction` evaluating f_theta(t, y) = W2^T tanh(W1^T [y(,t)] + b1) + b2.
-fn neural_ode_rhs(t f64, state []f64, params []f64) []f64 {
+// neural_ode_rhs_into evaluates f_theta(t, y) = W2^T tanh(W1^T [y(,t)] + b1) + b2
+// into caller-provided `hidden` and `dy` buffers with zero heap allocations.
+@[direct_array_access]
+fn neural_ode_rhs_into(t f64, state []f64, params []f64, mut hidden []f64, mut dy []f64) {
 	d := int(params[0])
 	h := int(params[1])
 	time_dep := params[2] > 0.5
@@ -177,7 +178,6 @@ fn neural_ode_rhs(t f64, state []f64, params []f64) []f64 {
 	off += h * d
 	b2_off := off
 
-	mut hidden := []f64{len: h}
 	for j in 0 .. h {
 		mut acc := params[b1_off + j]
 		for i in 0 .. d {
@@ -189,7 +189,6 @@ fn neural_ode_rhs(t f64, state []f64, params []f64) []f64 {
 		hidden[j] = math.tanh(acc)
 	}
 
-	mut dy := []f64{len: d}
 	for k in 0 .. d {
 		mut acc := params[b2_off + k]
 		for j in 0 .. h {
@@ -197,13 +196,24 @@ fn neural_ode_rhs(t f64, state []f64, params []f64) []f64 {
 		}
 		dy[k] = acc
 	}
+}
+
+// Pure `vsl.ode.ODEFunction` evaluating f_theta(t, y) = W2^T tanh(W1^T [y(,t)] + b1) + b2.
+fn neural_ode_rhs(t f64, state []f64, params []f64) []f64 {
+	d := int(params[0])
+	h := int(params[1])
+	mut hidden := []f64{len: h}
+	mut dy := []f64{len: d}
+	neural_ode_rhs_into(t, state, params, mut hidden, mut dy)
 	return dy
 }
 
-// Pure augmented adjoint `vsl.ode.ODEFunction` using `vtl.autograd` for exact VJP:
+// Pure augmented adjoint `vsl.ode.ODEFunction` using exact analytical VJP for
+// f_theta(t, y) = W2^T tanh(W1^T [y(,t)] + b1) + b2:
 //   dy/dt     =  f_theta(t, y)
 //   da/dt     = -a^T (df/dy)
 //   dg_th/dt  = -a^T (df/dtheta)
+@[direct_array_access]
 fn neural_ode_adjoint_rhs(t f64, aug []f64, params []f64) []f64 {
 	d := int(params[0])
 	h := int(params[1])
@@ -220,69 +230,77 @@ fn neural_ode_adjoint_rhs(t f64, aug []f64, params []f64) []f64 {
 	off += w2_len
 	b2_off := off
 
-	y_slice := aug[0..d]
-	a_slice := aug[d..2 * d]
-
-	mut ctx := autograd.ctx[f64]()
-	y_var := ctx.variable(vtl.from_array(y_slice, [1, d]) or { panic(err) }, requires_grad: true)
-	w1_var := ctx.variable(vtl.from_array(params[w1_off..w1_off + w1_len], [in_dim, h]) or {
-		panic(err)
-	}, requires_grad: true)
-	b1_var := ctx.variable(vtl.from_array(params[b1_off..b1_off + h], [1, h]) or { panic(err) },
-		requires_grad: true
-	)
-	w2_var := ctx.variable(vtl.from_array(params[w2_off..w2_off + w2_len], [h, d]) or { panic(err) },
-		requires_grad: true
-	)
-	b2_var := ctx.variable(vtl.from_array(params[b2_off..b2_off + d], [1, d]) or { panic(err) },
-		requires_grad: true
-	)
-
-	in_var := if time_dep {
-		t_var := ctx.variable(vtl.from_array([t], [1, 1]) or { panic(err) }, requires_grad: false)
-		autograd.concatenate[f64]([y_var, t_var], axis: 1) or { panic(err) }
-	} else {
-		y_var
-	}
-
-	z1 := in_var.matmul(w1_var) or { panic(err) }
-	a1 := z1.add(b1_var) or { panic(err) }
-	h1 := a1.tanh_op() or { panic(err) }
-	z2 := h1.matmul(w2_var) or { panic(err) }
-	f_var := z2.add(b2_var) or { panic(err) }
-
-	a_var := ctx.variable(vtl.from_array(a_slice, [1, d]) or { panic(err) }, requires_grad: false)
-	mut vjp_scalar := f_var.multiply(a_var) or { panic(err) }
-	mut loss_dot := vjp_scalar.sum() or { panic(err) }
-	f_vals := f_var.value.to_array()
-	loss_dot.backprop() or { panic(err) }
-
-	grad_y := y_var.grad.to_array()
-	grad_w1 := w1_var.grad.to_array()
-	grad_b1 := b1_var.grad.to_array()
-	grad_w2 := w2_var.grad.to_array()
-	grad_b2 := b2_var.grad.to_array()
-
 	total_theta := w1_len + h + w2_len + d
-	mut rhs := []f64{cap: 2 * d + total_theta}
-	for v in f_vals {
-		rhs << v
+	rhs_y_off := d
+	rhs_w1_off := 2 * d
+	rhs_b1_off := rhs_w1_off + w1_len
+	rhs_w2_off := rhs_b1_off + h
+	rhs_b2_off := rhs_w2_off + w2_len
+	mut rhs := []f64{len: 2 * d + total_theta}
+
+	// Forward pass: h1 = tanh(in * W1 + b1)
+	mut h1 := []f64{len: h}
+	for j in 0 .. h {
+		mut acc := params[b1_off + j]
+		for i in 0 .. d {
+			acc += aug[i] * params[w1_off + i * h + j]
+		}
+		if time_dep {
+			acc += t * params[w1_off + d * h + j]
+		}
+		h1[j] = math.tanh(acc)
 	}
-	for v in grad_y {
-		rhs << -v
+
+	// Output f = h1 * W2 + b2, stored in rhs[0..d].
+	// Also write -dL/db2 = -a and -dL/dW2 = -h1^T * a.
+	for k in 0 .. d {
+		mut acc := params[b2_off + k]
+		for j in 0 .. h {
+			acc += h1[j] * params[w2_off + j * d + k]
+		}
+		rhs[k] = acc
+		rhs[rhs_b2_off + k] = -aug[d + k]
 	}
-	for v in grad_w1 {
-		rhs << -v
+
+	// Backward pass through W2, tanh, W1.
+	mut dz1 := []f64{len: h}
+	for j in 0 .. h {
+		hj := h1[j]
+		w2_row := w2_off + j * d
+		rw2_row := rhs_w2_off + j * d
+		mut dh1 := 0.0
+		for k in 0 .. d {
+			ak := aug[d + k]
+			rhs[rw2_row + k] = -(hj * ak)
+			dh1 += params[w2_row + k] * ak
+		}
+		dz := dh1 * (1.0 - hj * hj)
+		dz1[j] = dz
+		rhs[rhs_b1_off + j] = -dz
 	}
-	for v in grad_b1 {
-		rhs << -v
+
+	// -dL/dy and -dL/dW1 (state rows)
+	for i in 0 .. d {
+		yi := aug[i]
+		w1_row := w1_off + i * h
+		rw1_row := rhs_w1_off + i * h
+		mut gy := 0.0
+		for j in 0 .. h {
+			dz := dz1[j]
+			rhs[rw1_row + j] = -(yi * dz)
+			gy += params[w1_row + j] * dz
+		}
+		rhs[rhs_y_off + i] = -gy
 	}
-	for v in grad_w2 {
-		rhs << -v
+
+	// -dL/dW1 (time row, if time-dependent)
+	if time_dep {
+		rw1_row := rhs_w1_off + d * h
+		for j in 0 .. h {
+			rhs[rw1_row + j] = -(t * dz1[j])
+		}
 	}
-	for v in grad_b2 {
-		rhs << -v
-	}
+
 	return rhs
 }
 
@@ -427,32 +445,26 @@ pub fn (n &NeuralOde) forward_rk4(y0 []f64, t_start f64, t_end f64, n_steps int)
 	mut y := y0.clone()
 	mut t := t_start
 	mut tmp := []f64{len: n.state_dim}
+	mut hidden := []f64{len: n.hidden_dim}
+	mut k1 := []f64{len: n.state_dim}
+	mut k2 := []f64{len: n.state_dim}
+	mut k3 := []f64{len: n.state_dim}
+	mut k4 := []f64{len: n.state_dim}
 	for _ in 0 .. n_steps {
-		k1 := neural_ode_rhs(t, y, params)
+		neural_ode_rhs_into(t, y, params, mut hidden, mut k1)
 		rk4_stage_f64(mut tmp, y, k1, 0.5 * h)
-		k2 := neural_ode_rhs(t + 0.5 * h, tmp, params)
+		neural_ode_rhs_into(t + 0.5 * h, tmp, params, mut hidden, mut k2)
 		rk4_stage_f64(mut tmp, y, k2, 0.5 * h)
-		k3 := neural_ode_rhs(t + 0.5 * h, tmp, params)
+		neural_ode_rhs_into(t + 0.5 * h, tmp, params, mut hidden, mut k3)
 		rk4_stage_f64(mut tmp, y, k3, h)
-		k4 := neural_ode_rhs(t + h, tmp, params)
+		neural_ode_rhs_into(t + h, tmp, params, mut hidden, mut k4)
 		rk4_update_f64(mut y, k1, k2, k3, k4, h / 6.0)
 		t += h
 	}
 	return y
 }
 
-// adjoint_gradients computes exact continuous-time gradients `(dL/dy0, dL/dtheta)`
-// by solving the augmented adjoint ODE backward via `vsl.ode.solve_rk45` and `vtl.autograd`.
-pub fn (n &NeuralOde) adjoint_gradients(y0 []f64, t_start f64, t_end f64, dloss_dy1 []f64) !AdjointSensitivity {
-	if y0.len != n.state_dim || dloss_dy1.len != n.state_dim {
-		return error('neural_ode.adjoint_gradients: state_dim mismatch')
-	}
-	for v in dloss_dy1 {
-		if !math.is_finite(v) {
-			return error('neural_ode.adjoint_gradients: dloss_dy1 must be finite')
-		}
-	}
-	fwd := n.forward(y0, t_start, t_end, []f64{})!
+fn (n &NeuralOde) adjoint_gradients_from_forward(fwd NeuralOdeTrajectory, t_start f64, t_end f64, dloss_dy1 []f64, params []f64) !AdjointSensitivity {
 	n_params := n.param_count()
 	if t_start == t_end {
 		return AdjointSensitivity{
@@ -463,22 +475,19 @@ pub fn (n &NeuralOde) adjoint_gradients(y0 []f64, t_start f64, t_end f64, dloss_
 		}
 	}
 
-	mut aug0 := []f64{cap: 2 * n.state_dim + n_params}
-	for v in fwd.y_final {
-		aug0 << v
+	mut aug0 := []f64{len: 2 * n.state_dim + n_params}
+	for i, v in fwd.y_final {
+		aug0[i] = v
 	}
-	for v in dloss_dy1 {
-		aug0 << v
-	}
-	for _ in 0 .. n_params {
-		aug0 << 0.0
+	for i, v in dloss_dy1 {
+		aug0[n.state_dim + i] = v
 	}
 
 	bwd := ode.solve_rk45(neural_ode_adjoint_rhs, ode.RK45Params{
 		t_start:         t_end
 		t_end:           t_start
 		initial_state:   aug0
-		function_params: n.pack_function_params()
+		function_params: params
 		abs_tol:         n.abs_tol
 		rel_tol:         n.rel_tol
 		max_steps:       n.max_steps
@@ -492,6 +501,21 @@ pub fn (n &NeuralOde) adjoint_gradients(y0 []f64, t_start f64, t_end f64, dloss_
 		grad_theta: bwd.state[2 * n.state_dim..2 * n.state_dim + n_params].clone()
 		n_calls:    fwd.n_calls + bwd.n_calls
 	}
+}
+
+// adjoint_gradients computes exact continuous-time gradients `(dL/dy0, dL/dtheta)`
+// by solving the augmented adjoint ODE backward via `vsl.ode.solve_rk45` with an exact analytical VJP.
+pub fn (n &NeuralOde) adjoint_gradients(y0 []f64, t_start f64, t_end f64, dloss_dy1 []f64) !AdjointSensitivity {
+	if y0.len != n.state_dim || dloss_dy1.len != n.state_dim {
+		return error('neural_ode.adjoint_gradients: state_dim mismatch')
+	}
+	for v in dloss_dy1 {
+		if !math.is_finite(v) {
+			return error('neural_ode.adjoint_gradients: dloss_dy1 must be finite')
+		}
+	}
+	fwd := n.forward(y0, t_start, t_end, []f64{})!
+	return n.adjoint_gradients_from_forward(fwd, t_start, t_end, dloss_dy1, n.pack_function_params())
 }
 
 // fit trains the Neural ODE on `(y0_batch[i], t_start -> t_end) -> target_batch[i]`
@@ -521,15 +545,35 @@ pub fn (mut n NeuralOde) fit(y0_batch [][]f64, t_start f64, t_end f64, target_ba
 	for epoch in 1 .. cfg.epochs + 1 {
 		mut total_loss := 0.0
 		mut grad_accum := []f64{len: theta.len}
+		packed := n.pack_function_params()
 		for b in 0 .. y0_batch.len {
-			fwd := n.forward(y0_batch[b], t_start, t_end, []f64{})!
+			res := ode.solve_rk45(neural_ode_rhs, ode.RK45Params{
+				t_start:         t_start
+				t_end:           t_end
+				initial_state:   y0_batch[b]
+				function_params: packed
+				abs_tol:         n.abs_tol
+				rel_tol:         n.rel_tol
+				max_steps:       n.max_steps
+			})!
+			if res.status != .converged {
+				return error('neural_ode.forward: RK45 did not converge (status=${res.status})')
+			}
+			fwd := NeuralOdeTrajectory{
+				t_final:        res.t
+				y_final:        res.state
+				sampled_times:  res.sampled_times
+				sampled_states: res.sampled_states
+				n_calls:        res.n_calls
+				n_steps:        res.n_steps
+			}
 			mut dloss_dy1 := []f64{len: n.state_dim}
 			for k in 0 .. n.state_dim {
 				diff := fwd.y_final[k] - target_batch[b][k]
 				total_loss += diff * diff
 				dloss_dy1[k] = scale * diff
 			}
-			adj := n.adjoint_gradients(y0_batch[b], t_start, t_end, dloss_dy1)!
+			adj := n.adjoint_gradients_from_forward(fwd, t_start, t_end, dloss_dy1, packed)!
 			add_inplace_f64(mut grad_accum, adj.grad_theta)
 		}
 		history << total_loss / f64(y0_batch.len * n.state_dim)
