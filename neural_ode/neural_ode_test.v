@@ -72,7 +72,7 @@ fn test_adjoint_gradients_harmonic_oscillator_time_dependent() ! {
 
 	eps := 1e-6
 	base_theta := node.flatten_params()
-	for idx in [0, 3, base_theta.len - 2, base_theta.len - 1] {
+	for idx in 0 .. base_theta.len {
 		mut tp := base_theta.clone()
 		tp[idx] += eps
 		node.set_params(tp)!
@@ -86,8 +86,26 @@ fn test_adjoint_gradients_harmonic_oscillator_time_dependent() ! {
 		lm := fm[0] * fm[0] + (fm[1] - 0.5) * (fm[1] - 0.5)
 
 		fd_g := (lp - lm) / (2.0 * eps)
-		assert math.abs(adj.grad_theta[idx] - fd_g) < 1e-5
+		assert math.abs(adj.grad_theta[idx] - fd_g) < 1e-5, 'idx=${idx} adj=${adj.grad_theta[idx]} fd=${fd_g}'
 	}
+	node.set_params(base_theta)!
+}
+
+fn test_forward_rk4_matches_rk45() ! {
+	node := new_neural_ode(
+		state_dim:      2
+		hidden_dim:     6
+		time_dependent: true
+		abs_tol:        1e-11
+		rel_tol:        1e-10
+		seed:           17
+	)!
+	y0 := [0.8, -0.4]
+	rk45 := node.forward(y0, 0.0, 1.0, []f64{})!.y_final
+	rk4 := node.forward_rk4(y0, 0.0, 1.0, 100)!
+	assert rk4.len == 2
+	assert math.abs(rk4[0] - rk45[0]) < 1e-8
+	assert math.abs(rk4[1] - rk45[1]) < 1e-8
 }
 
 fn test_neural_ode_learns_exponential_decay_dynamics() ! {
