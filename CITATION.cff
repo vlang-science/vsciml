@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/vlang-science/vsciml"
 url: "https://vlang-science.github.io/vsciml/"
 license: MIT
-version: "0.1.1"
-date-released: "2026-12-28"
+version: "0.1.2"
+date-released: "2026-12-31"
 keywords:
   - vlang
   - scientific-machine-learning
